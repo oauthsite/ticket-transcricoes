@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Transcrição do ticket</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #1e1f22; color: #dbdee1; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  #aviso { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 14px; text-align: center; padding: 24px; box-sizing: border-box; }
+  #aviso h1 { font-size: 20px; margin: 0; color: #fff; }
+  #aviso p { margin: 0; color: #949ba4; max-width: 460px; line-height: 1.5; }
+  .giro { width: 34px; height: 34px; border: 3px solid #3f4147; border-top-color: #5865f2; border-radius: 50%; animation: g 0.9s linear infinite; }
+  @keyframes g { to { transform: rotate(360deg); } }
+  iframe { display: none; border: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="aviso"><div class="giro"></div><h1>Abrindo a transcrição...</h1><p>Ela é descriptografada aqui no seu navegador.</p></div>
+<iframe id="quadro" title="Transcrição" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
+<script>
+  // Repositório onde ficam as transcrições criptografadas (branch "dados")
+  const REPO = 'oauthsite/ticket-transcricoes';
+
+  const aviso = document.getElementById('aviso');
+  const mostrarErro = (titulo, texto) => { aviso.innerHTML = '<h1>' + titulo + '</h1><p>' + texto + '</p>'; };
+  const base64 = (txt) => Uint8Array.from(atob(txt.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function abrir() {
+    const [id, chave] = location.hash.slice(1).split('.');
+    if (!/^[\w-]{10,40}$/.test(id || '') || !chave) return mostrarErro('Link incompleto', 'Abra o link exatamente como ele veio no Discord.');
+
+    // Logo depois de fechar o ticket o arquivo pode levar alguns segundos para aparecer
+    let resp;
+    for (let tentativa = 0; tentativa < 12; tentativa++) {
+      resp = await fetch('https://raw.githubusercontent.com/' + REPO + '/dados/t/' + id + '.txt', { cache: 'no-store' }).catch(() => null);
+      if (resp && resp.ok) break;
+      if (resp && resp.status !== 404) break;
+      await esperar(5000);
+    }
+    if (!resp || !resp.ok) return mostrarErro('Transcrição não encontrada', 'Ela pode ter sido apagada, ou o link está errado.');
+
+    try {
+      const bytes = base64((await resp.text()).trim());
+      const iv = bytes.slice(0, 12);
+      const dados = bytes.slice(12);
+      const k = await crypto.subtle.importKey('raw', base64(chave), 'AES-GCM', false, ['decrypt']);
+      const gz = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, k, dados);
+      const html = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      const quadro = document.getElementById('quadro');
+      quadro.srcdoc = html.replace('<head>', '<head><base target="_blank">');
+      quadro.style.display = 'block';
+      aviso.style.display = 'none';
+      const titulo = /<title>([^<]*)<\/title>/.exec(html);
+      if (titulo) document.title = titulo[1];
+    } catch (err) {
+      mostrarErro('Não foi possível abrir', 'A chave do link não confere. Copie o link completo, incluindo tudo depois do #.');
+    }
+  }
+  abrir();
+</script>
+</body>
+</html>
